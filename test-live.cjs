@@ -655,6 +655,16 @@ t('conv: word-style nested junk', conv(BODY([
 ])), 'Word 段落 内联');
 
 const placeholder = mod._compositionPlaceholder;
+const face = { title: '📊 **测试** <标题>', className: 'ref', matches: s => s === 'span[title]' };
+const chip = { kind: 'chip', len: 1, el: { dataset: { composerChip: 'reference' }, firstElementChild: face } };
+const refs = mod._readingReferences;
+const refText = { kind: 'text', len: 4 };
+t('同名引用分别保留位置，每个只占一个字符', refs([refText, chip, chip]).map(r => r.start), [4, 5]);
+t('标题含格式标记仍按原文展示', refs([chip])[0].label, face.title);
+t('组字占位只影响后面的引用', refs([chip, refText, chip], 2).map(r => r.start), [0, 4]);
+t('文字中的对象替代符不创建引用', refs([refText]), []);
+t('未知引用使用原生编辑器', refs([{ ...chip, el: { ...chip.el, dataset: { composerChip: 'other' } } }]), null);
+t('未完成挂载时不隐藏原生引用', refs([{ ...chip, el: { ...chip.el, firstElementChild: null } }]), null);
 t('组字节点尾的宿主占位符', placeholder('ni\u200b末尾', 'ni末尾'), 2);
 t('已有零宽字符和组字占位同时存在', placeholder('n\u200bi\u200b', 'n\u200bi'), 3);
 t('用户输入的零宽字符保留', placeholder('ni\u200b', 'ni\u200b'), -1);

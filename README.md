@@ -60,7 +60,7 @@ When the plugin detects Markdown markers, the reading view lays out headings, pa
 
 Clicking the visible text puts the DSH caret at the corresponding character in the draft. Moving the caret onto a hidden marker or URL can reveal just that inline span. Click a link label to edit its text and address, or click a task checkbox to update `[ ]` or `[x]` in the source.
 
-When you type with an IME, the native editor receives the keystrokes and the reading view shows the composition in place. Plain text, extended selections and DSH candidate menus use the original editor layout. The composer also returns to that layout if it cannot locate the caret in the reading view. Use the `</>` button to show the entire Markdown source.
+When you type with an IME, the native editor receives the keystrokes and the reading view shows the composition in place. Plain text stays in the native editor throughout composition. Extended selections and positions that cannot be mapped to the reading view use the original layout. Use the `</>` button to show the entire Markdown source.
 
 ### Light and dark themes
 
@@ -111,7 +111,7 @@ The composer reads colors from the DSH message renderer. Prose, links, inline co
 - **Esc** does the right thing in context: open candidate menus → official handler; expanded composer → collapse; generation in progress → stop generating.
 - One-key **70vh expand** for long-form writing.
 - Light and dark theme support. DSH handles text composition, and the format toolbar pauses format actions while the IME is composing.
-- Drafts containing **@ file-reference chips** use the original editing layout for the whole draft. DSH displays and edits the chips. `/` commands and skill-name references retain the official reference color.
+- **@ session and file references** keep the surrounding Markdown layout. DSH handles the menu, reference data, clipboard and deletion. Unrecognized references use the original editing layout. `/` commands and skill-name references retain the official reference color.
 - Also fixes two official positioning glitches when image attachments are present: the trigger menu floating far above the composer, and toolbars overlapping thumbnails.
 
 ### Not duplicated from DSH 0.1.5

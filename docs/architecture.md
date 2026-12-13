@@ -2,7 +2,9 @@
 
 > **Since 0.6.0**, the DSH Lexical editor owns the Markdown, selection, undo history and attachments. A separate reading surface lays out headings, lists, links, code and tables. Each visible text run maps back to its source offsets. The native editor handles composition, source mode and extended selections. The character overlay described below supplies its inline styling.
 
-阅读层位于官方输入框旁。文本映射使用与浏览器选区相同的 UTF-16 位置。段落、链接、表格单元格和任务框保留各自的原文范围。点击排版文字时，将可见位置换回官方选区。编辑链接或任务时先检查草稿，再向官方输入框提交一次局部替换。打字时将原生选区的焦点与阅读层的光标对齐，宿主按同一位置滚动。中文组字由原生编辑器处理，阅读层从原生选区和正文取出当前拼音。文件引用、多字选择或无法确定位置时使用原生布局。
+阅读层位于官方输入框旁。文本映射使用与浏览器选区相同的 UTF-16 位置。段落、链接、表格单元格和任务框保留各自的原文范围。点击排版文字时，将可见位置换回官方选区。编辑链接或任务时先检查草稿，再向官方输入框提交一次局部替换。打字时将原生选区的焦点与阅读层的光标对齐，宿主按同一位置滚动。中文组字由原生编辑器处理，阅读层从原生选区和正文取出当前拼音。多字选择或无法确定位置时使用原生布局。
+
+从 0.6.6 起，纯文本始终显示原生文字，避免拼音组字前后切换两个相差半像素的文字层。阅读层重建时，会恢复内容未变的代码块与表格的横向滚动位置。
 
 本文面向想理解、修改或给本插件提交 PR 的人。全部结论来自对 dsh 0.1.5 客户端源码与真实 DOM 的实测（Chromium + Lexical 0.49）。
 
@@ -48,7 +50,7 @@
 - **渲染层永不自己排版**——一切坐标来自编辑器的真实测量。
 - **零服务注入**（`inject: []`）——不依赖任何官方 client 服务，官方 client API 重构免疫。
 - **草稿编辑只走 Lexical 原生通道**——合成 `beforeinput` 事件，保撤销栈，绝不直接改 DOM。
-- **降级优先**——任何测不到、算不出、复刻不了的场景（含 @ 胶囊的段落、锚表漏收、渲染抛错）自动回退官方原样显示，宁可没有效果也不能错位。
+- **降级优先**——遇到未知引用、原文位置缺失或渲染异常时，自动恢复官方显示。
 
 ## 2. 字符锚定渲染（v0.2 根治架构）
 
@@ -119,7 +121,9 @@ Chromium 选中时用 `::selection` 反色重绘文字——透明文字被重�
 
 ### 锚表
 
-buildAnchors 产出 `{kind:'text', node, len} / {kind:'chip', …} / {kind:'break'} / {kind:'para'}` 序列。光标/选区（DOM Selection）与投影 offset 的互查、选区包裹、工具栏状态高亮都基于它。**含真 chip 的段落整段降级**为官方原样显示（恢复 `currentColor`、overlay 空占位）——chip 宽度无法复刻，零错位优先。
+buildAnchors 产出 `{kind:'text', node, len} / {kind:'chip', …} / {kind:'br'} / {kind:'para'}` 序列。光标与选区的位置转换、选区包裹和工具栏状态高亮都基于它。
+
+会话与文件引用在原文里各占一个位置。Markdown 排版完成后，按原生节点的位置放入引用图标和标题的显示副本，保留 DSH 管理的原始节点。引用左右两侧分别对应原文中的前后边界。标题里的标记不参与解析，正文里的 U+FFFC 也不会生成引用。拖选等操作需要回到原生布局时，含引用的草稿只显示原生文字，避免同一行重复绘制。
 
 ## 5. Lexical 插入与删除通道
 

@@ -1405,14 +1405,14 @@ window.__ModuleLoader__.load({
 				// overlay 的渲染文字。不能用「overlay 压 z-index:-1」的思路：负 z 会掉到
 				// 输入框背景之下，渲染文字整体不可见。
 				INPUT_SEL + "." + HOST + "{caret-color:currentColor;position:relative;z-index:1;}" +
-				INPUT_SEL + "." + HOST + ":not(.dsh-cl-composing){-webkit-text-fill-color:transparent;}" +
+				INPUT_SEL + "." + HOST + ":not(.dsh-cl-composing,.dsh-cl-native){-webkit-text-fill-color:transparent;}" +
 				// 选中态：Chromium 会用 ::selection 的默认反色把透明文字重绘出来（白字），
 				// 与 overlay 渲染文字形成双影——选中文字保持隐形（color:transparent），
 				// 但必须同时显式给 background：::selection 规则一旦匹配，未声明的属性
 				// 取初始值（transparent），会把浏览器默认高亮一并洗掉（选中无色）。
 				// 原生选区在覆盖层上方。保留主题色的同时透出下面绘制的字。
-				INPUT_SEL + "." + HOST + ":not(.dsh-cl-composing)::selection," +
-				INPUT_SEL + "." + HOST + ":not(.dsh-cl-composing) ::selection{color:transparent;background:color-mix(in srgb,var(--dsh-cl-selection-bg,var(--dsw-alias-bg-document-selection,Highlight)) 62%,transparent);}" +
+				INPUT_SEL + "." + HOST + ":not(.dsh-cl-composing,.dsh-cl-native)::selection," +
+				INPUT_SEL + "." + HOST + ":not(.dsh-cl-composing,.dsh-cl-native) ::selection{color:transparent;background:color-mix(in srgb,var(--dsh-cl-selection-bg,var(--dsw-alias-bg-document-selection,Highlight)) 62%,transparent);}" +
 				// chip（@ 引用胶囊宿主）与热词装饰恢复显示；hint 的 ::after 恢复
 				INPUT_SEL + "." + HOST + " " + CHIP_HOST_SEL + "{-webkit-text-fill-color:currentColor;}" +
 				INPUT_SEL + "." + HOST + " p::after{-webkit-text-fill-color:currentColor;}" +
@@ -1571,6 +1571,7 @@ window.__ModuleLoader__.load({
 		function readingSourceOffset(root, node, offset) {
 			if (!node || !root.contains(node)) return null;
 			const range = readRange(node);
+			if (node.__clReference) return offset ? range.end : range.start;
 			if (node.nodeType === 3 && range) {
 				const local = Math.min(node.length, Math.max(0, offset));
 				return range.start + Math.round((range.end - range.start) * local / node.length);
@@ -1594,6 +1595,7 @@ window.__ModuleLoader__.load({
 				if (!range) continue;
 				const point = (atEnd) => {
 					if (isText) return { node, offset: atEnd ? node.length : 0 };
+					if (node.__clReference) return { node, offset: Number(atEnd), box: node.firstElementChild };
 					if (node.matches(READING_CARET_LINE)) return { node, offset: 0, box: node };
 					const position = Array.prototype.indexOf.call(node.parentNode.childNodes, node);
 					return { node: node.parentNode, offset: position + Number(atEnd) };
@@ -2451,7 +2453,7 @@ window.__ModuleLoader__.load({
 		/** 摘透明化回官方原样显示（v0.5.0 三处共用：渲染降级 / 源码模式进入 / 清理）。
 		 * 官方文字与渲染段同字体同坐标，来回切换无视觉跳变。 */
 		function stripToOfficial(card, input, ov) {
-			input.classList.remove(HOST);
+			input.classList.remove(HOST, "dsh-cl-native");
 			clearCodeFonts(input);
 			input.querySelectorAll("." + KEEP).forEach((el) => el.classList.remove(KEEP));
 			ov.innerHTML = "";
@@ -2522,7 +2524,7 @@ window.__ModuleLoader__.load({
 				.dsh-cl-reading-on { position:relative; overflow:clip }
 				.dsh-cl-reading-on > [data-composer-input] { position:absolute!important; inset:0 0 auto!important; width:100%!important; max-height:100%!important; overflow:clip!important; opacity:0!important; pointer-events:none!important; }
 				.dsh-cl-reading-on > .dsh-cl-live, .dsh-cl-reading-on > .dsh-cl-sentinel { visibility:hidden }
-				.dsh-cl-live:has(~ [data-composer-input].dsh-cl-composing) { visibility:hidden }
+				.dsh-cl-live:has(~ [data-composer-input]:is(.dsh-cl-composing,.dsh-cl-native)) { visibility:hidden }
 				.dsh-cl-reading-on > :is([data-composer-input], .dsh-cl-live) { translate:var(--cl-input-x,0px) var(--cl-input-y,0px); }
 				.dsh-cl-reading ::highlight(dsh-cl-composition) { text-decoration:underline; }
 				.dsh-cl-reading-caret { position:absolute; pointer-events:none; width:1.5px; background:var(--dsh-cl-ink,currentColor); z-index:2; }
@@ -2613,8 +2615,14 @@ window.__ModuleLoader__.load({
 		}
 
 		function readingHit(view, x, y) {
+			const target = document.elementFromPoint(x, y);
+			const chip = target?.closest(".dsh-cl-reading-reference");
+			if (chip && view.contains(chip)) {
+				const rect = chip.firstElementChild.getBoundingClientRect();
+				return readingSourceOffset(view, chip, x >= rect.left + rect.width / 2);
+			}
 			const range = document.caretRangeFromPoint?.(x, y);
-			const line = document.elementFromPoint(x, y)?.closest(READING_CARET_LINE);
+			const line = target?.closest(READING_CARET_LINE);
 			if (line && view.contains(line) && (!range || !line.contains(range.startContainer))) return readRange(line).start;
 			return range ? readingSourceOffset(view, range.startContainer, range.startOffset) : null;
 		}
@@ -2658,6 +2666,7 @@ window.__ModuleLoader__.load({
 				}
 				if (formatted) {
 					const start = Number(formatted.dataset.clStart), end = Number(formatted.dataset.clEnd);
+					if (formatted.querySelector(".dsh-cl-reading-reference")) return null;
 					const raw = readingElement("span", start, end);
 					appendReadingText(raw, src.slice(start, end), start);
 					formatted.replaceWith(raw);
@@ -2670,6 +2679,10 @@ window.__ModuleLoader__.load({
 		}
 
 		function readingCaretRect(point) {
+			if (point.node.__clReference) {
+				const r = point.box.getBoundingClientRect();
+				return new DOMRect(point.offset ? r.right : r.left, r.top, 0, r.height);
+			}
 			if (point.box) return point.box.getBoundingClientRect();
 			const range = document.createRange();
 			range.setStart(point.node, point.offset);
@@ -2697,6 +2710,7 @@ window.__ModuleLoader__.load({
 				if (e.type === "pointercancel" || !view.isConnected || !input.isConnected) return;
 				const drag = Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4;
 				const inside = view.contains(e.target);
+				const reference = inside && e.target.closest(".dsh-cl-reading-reference")?.__clReference;
 				const control = inside && e.target.closest(controls);
 				if (!drag && control && !e.shiftKey) { activateReadingControl(card, input, control); return; }
 				const selection = window.getSelection();
@@ -2712,6 +2726,8 @@ window.__ModuleLoader__.load({
 				const start = rangeAtOffset(input, anchors, a);
 				const end = rangeAtOffset(input, anchors, b);
 				if (start && end) selection.setBaseAndExtent(start.startContainer, start.startOffset, end.startContainer, end.startOffset);
+				// 文件的打开行为仍由宿主判断，会话引用不自行导航。
+				if (reference && !drag && !e.shiftKey && input.contains(reference)) reference.click();
 				render(card);
 			};
 			view.addEventListener("pointerdown", (e) => {
@@ -2762,6 +2778,85 @@ window.__ModuleLoader__.load({
 			scroll.scrollTop = oldScroll;
 		}
 
+		function hasReadingMarkup(src) {
+			return /(?:^[ \t]*(?:#{1,6}\s|>|[-+*]\s|\d+[.)]\s|[~`]{3}|[-*_]{3}|\|)|[*_`~\[])/m.test(src);
+		}
+
+		// 一枚引用只占一个原文位置。按原生节点定位，正文里粘贴的 U+FFFC 不是引用。
+		function readingReferences(anchors, filler = -1) {
+			const refs = [];
+			let offset = 0;
+			for (const a of anchors) {
+				if (a.kind === "chip") {
+					const face = a.el.firstElementChild;
+					if (a.el.dataset.composerChip !== "reference" || !face?.matches("span[title]")) return null;
+					refs.push({ start: offset - Number(filler >= 0 && offset > filler), face,
+						label: face.title, style: face.className });
+				}
+				offset += a.len;
+			}
+			return refs;
+		}
+
+		// 在 Markdown 解析完之后才放入宿主的图标和标题。标题不参与 Markdown 解析，
+		// 也不复制编辑器的节点标志。无法一一对应时保留真实输入框，避免隐藏引用。
+		function placeReadingReferences(fragment, refs) {
+			const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+			const nodes = [];
+			for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+				if (n.data.includes(CHIP_CHAR)) nodes.push(n);
+			}
+			let i = 0;
+			for (const node of nodes) {
+				const range = readRange(node);
+				if (!range || range.end - range.start !== node.length) return false;
+				const parts = document.createDocumentFragment();
+				let pos = 0;
+				while (i < refs.length && refs[i].start < range.end) {
+					const { face, start } = refs[i++];
+					const at = start - range.start;
+					if (at < pos || node.data[at] !== CHIP_CHAR || node.parentElement.closest("[data-cl-link-start]")) return false;
+					appendReadingText(parts, node.data.slice(pos, at), range.start + pos);
+					const chip = readingAtomic("span", start, start + 1);
+					chip.className = "dsh-cl-reading-reference";
+					chip.__clReference = face;
+					chip.append(face.cloneNode(true));
+					parts.append(chip);
+					pos = at + 1;
+				}
+				appendReadingText(parts, node.data.slice(pos), range.start + pos);
+				node.replaceWith(parts);
+			}
+			return i === refs.length;
+		}
+
+		function refreshReading(view, src, refs) {
+			const previous = view.__references;
+			if (view.__source === src && previous?.length === refs.length && refs.every((ref, i) => {
+				const old = previous[i];
+				return ref.start === old.start && ref.face === old.face && ref.label === old.label && ref.style === old.style;
+			})) return true;
+			const fragment = buildReadingSurface(src);
+			if (refs.length && !placeReadingReferences(fragment, refs)) return false;
+			// 输入时会替换排版节点，保留未改变的代码和表格的横向阅读位置。
+			const blocks = "pre, .dsh-cl-reading-table";
+			const scrolled = [];
+			for (const [i, block] of view.querySelectorAll(blocks).entries()) {
+				if (block.scrollLeft) scrolled.push({ i, left: block.scrollLeft, text: block.textContent });
+			}
+			view.replaceChildren(fragment);
+			if (scrolled.length) {
+				const next = view.querySelectorAll(blocks);
+				for (const { i, left, text } of scrolled) {
+					if (next[i]?.textContent === text) next[i].scrollLeft = left;
+				}
+			}
+			view.__source = src;
+			view.__references = refs;
+			view.__token = view.__point = view.__fence = null;
+			return true;
+		}
+
 		function syncReading(card, input, composition) {
 			const src = composition?.src ?? card.__dshClSrc;
 			const epoch = card.__dshClReading;
@@ -2771,16 +2866,14 @@ window.__ModuleLoader__.load({
 				card.__dshClReadCaret?.remove();
 				card.__dshClReading = null;
 			}
-			if (!src || !input.isContentEditable || !input.classList.contains(HOST) || src.includes(CHIP_CHAR)
-				|| menuOpen(card) || (input.dataset.phase && input.dataset.phase !== "plain")
-				|| (!composition && !/(?:^[ \t]*(?:#{1,6}\s|>|[-+*]\s|\d+[.)]\s|[~`]{3}|[-*_]{3}|\|)|[*_`~\[])/m.test(src))) { hideReading(card); return; }
+			if (!src || !input.isContentEditable || !input.classList.contains(HOST)
+				|| (menuOpen(card) && !card.querySelector("[data-trigger-menu]")) || (input.dataset.phase && input.dataset.phase !== "plain")
+				|| (!composition && !hasReadingMarkup(src))) { hideReading(card); return; }
+			const refs = src.includes(CHIP_CHAR) ? readingReferences(composition?.anchors || buildAnchors(input), composition?.filler) : [];
+			if (!refs) { hideReading(card); return; }
 			const view = card.__dshClReading || mountReading(card, input);
 			view.__input = input;
-			if (view.__source !== src) {
-				view.replaceChildren(buildReadingSurface(src));
-				view.__source = src;
-				view.__token = view.__point = view.__fence = null;
-			}
+			if (!refreshReading(view, src, refs)) { hideReading(card); return; }
 			const focused = document.activeElement === input;
 			let pos = composition ? composition.focus : card.__dshClCaret;
 			if (!focused && view.__token) {
@@ -2912,7 +3005,7 @@ window.__ModuleLoader__.load({
 			const filler = compositionPlaceholder(raw, expected);
 			const src = filler < 0 ? raw : expected;
 			const focus = filler >= 0 && nativeFocus > filler ? nativeFocus - 1 : nativeFocus;
-			syncReading(card, input, { src, focus, starting });
+			syncReading(card, input, { src, focus, starting, anchors, filler });
 			// 空段落的原生选区暂时可能没有矩形。只在阅读层自身无法定位时回退。
 			if (card.__dshClReading?.hidden) {
 				composition.reading = false;
@@ -2991,6 +3084,7 @@ window.__ModuleLoader__.load({
 			const editable = input.getAttribute("contenteditable") === "true";
 			input.classList.toggle(HOST, editable);
 			if (!editable) {
+				input.classList.remove("dsh-cl-native");
 				clearCodeFonts(input);
 				ov.innerHTML = "";
 				card.__dshClRenderSig = "";
@@ -3050,11 +3144,11 @@ window.__ModuleLoader__.load({
 
 			// 原生节点字体须在测量之前确定。
 			const codeFontSig = markCodeFonts(input, anchors, states, lines);
-			{
-				const ps0 = input.querySelectorAll(":scope > p");
-				const hasChip0 = lines.some(paraHasChip);
-				for (const p of ps0) p.classList.toggle(KEEP, hasChip0);
-			}
+			// 纯文本始终由同一个原生文字层绘制，避免组字时切换到相差半像素的行盒。
+			// 含引用时，阅读层退出（如拖选）也要整层让位，不能叠画其它行。
+			const hasChip = src.includes(CHIP_CHAR);
+			input.classList.toggle("dsh-cl-native", hasChip || !hasReadingMarkup(src));
+			for (const p of input.querySelectorAll(":scope > p")) p.classList.toggle(KEEP, hasChip);
 
 			// ===== 渲染签名短路（v0.2.17 性能优化的核心） =====
 			// 视觉输出只依赖：内容(src) + 光标行(围栏高亮) + 几何（相对 overlay——渲染
@@ -4010,7 +4104,7 @@ window.__ModuleLoader__.load({
 						const input = card.querySelector(INPUT_SEL);
 						if (input) {
 							clearCompositionPosition(input);
-							input.classList.remove(HOST);
+							input.classList.remove(HOST, "dsh-cl-native");
 							clearCodeFonts(input);
 							input.querySelectorAll("p").forEach((p) => p.classList.remove(KEEP));
 						}
@@ -4038,6 +4132,7 @@ window.__ModuleLoader__.load({
 		/** 测试/调试用纯函数导出（生产无副作用）。 */
 		exports._renderInline = renderInline;
 		exports._compositionPlaceholder = compositionPlaceholder;
+		exports._readingReferences = readingReferences;
 		exports._computeBlockStates = computeBlockStates;
 		exports._lineClass = lineClass;
 		exports._lineContent = lineContent;
