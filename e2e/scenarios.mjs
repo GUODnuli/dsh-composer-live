@@ -1255,6 +1255,68 @@ export const SCENARIOS = [
 		],
 	},
 
+	{
+		name: "V12-rich-editor-copy", group: "V", focus: "Mac 输入框复制的 HTML 与纯文本都带换行，粘回仍是三行",
+		channel: "bi-text", text: () => "",
+		ops: [
+			{
+				type: "pasteClip", text: "PASTE-A1 第一行\nPASTE-B2 第二行\nPASTE-C3 第三行",
+				html: "<meta charset='utf-8'><span style=\"white-space: pre-wrap;\">PASTE-A1 第一行\nPASTE-B2 第二行\nPASTE-C3 第三行</span>",
+			},
+			{ type: "expectSrc", expect: "PASTE-A1 第一行\nPASTE-B2 第二行\nPASTE-C3 第三行" },
+		],
+	},
+	{
+		name: "V13-rich-editor-indent", group: "V", focus: "从输入框粘回时保留空行、缩进和制表符",
+		channel: "bi-text", text: () => "",
+		ops: [
+			{ type: "pasteClip", text: "甲\n\n\n    乙\n\t丙", html: '<span style="white-space: pre-wrap;">甲\n\n\n    乙\n\t丙</span>' },
+			{ type: "expectSrc", expect: "甲\n\n\n    乙\n\t丙" },
+		],
+	},
+	{
+		name: "V14-rich-editor-bold", group: "V", focus: "保留换行的段落里，粗体仍转成 Markdown",
+		channel: "bi-text", text: () => "",
+		ops: [
+			{ type: "pasteClip", text: "甲\n乙", html: '<p style="white-space: pre-wrap;"><span>甲\n</span><b>乙</b></p>' },
+			{ type: "expectSrc", expect: "甲\n**乙**" },
+		],
+	},
+
+	{
+		name: "V15-reference-session", group: "V", focus: "Mac 复制正文和会话引用，再粘贴应得到一个原生引用",
+		channel: "bi-text", text: () => "",
+		ops: [
+			{
+				type: "pasteClip", text: "前半段 @[示例](dsh-session:InNlc3Npb24tZGVtbyI)  后半段",
+				html: '<meta charset="utf-8"><span style="white-space: pre-wrap;">前半段 </span><span data-composer-chip="reference" contenteditable="false"></span><span style="white-space: pre-wrap;">  后半段</span>',
+			},
+			{ type: "expectSrc", expect: "前半段 \uFFFC  后半段" },
+		],
+	},
+	{
+		name: "V16-reference-files", group: "V", focus: "刷新后复制多段文字和文件引用，保留空行与手写的 @",
+		channel: "bi-text", text: () => "",
+		ops: [
+			{
+				type: "pasteClip", text: '说明 @user\n\n@"docs/报告 A.md" @src/demo.js',
+				html: '<p>说明 @user</p><p><br></p><p><span data-composer-chip="reference" contenteditable="false"></span> <span data-composer-chip="reference" contenteditable="false"></span></p>',
+			},
+			{ type: "expectSrc", expect: "说明 @user\n\n\uFFFC \uFFFC" },
+		],
+	},
+	{
+		name: "V17-reference-fallback", group: "V", focus: "两份剪贴板内容不匹配时完整保留纯文本",
+		channel: "bi-text", text: () => "",
+		ops: [
+			{
+				type: "pasteClip", text: "甲 @docs/test.md 乙",
+				html: '<span>另一段</span><span data-composer-chip="reference" contenteditable="false"></span><span> 乙</span>',
+			},
+			{ type: "expectSrc", expect: "甲 @docs/test.md 乙" },
+		],
+	},
+
 	// ===== Y 行级差量渲染（v0.4.0 新增）=====
 	// 背景：渲染层从「每键全量 innerHTML 重建」改为「行容器定位 + 行级差量替换 +
 	// 测量缓存 x/y 拆分验证与 dy 重定基」。五场景各钉一个新机制的靶：

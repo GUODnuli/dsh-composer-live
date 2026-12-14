@@ -10,6 +10,7 @@ const src = fs.readFileSync(path.join(__dirname, 'client.js'), 'utf8');
 let loaded = null;
 const sandbox = {
   window: { __ModuleLoader__: { load: (o) => { loaded = o; } } },
+  atob, btoa, TextDecoder,
   console,
 };
 vm.runInNewContext(src, sandbox, { filename: 'client.js' });
@@ -454,6 +455,7 @@ function el(tag, children, attrs) {
     get textContent() { return kids.map((c) => c.nodeType === 3 ? c.nodeValue : c.textContent).join(''); },
     getAttribute(n) { return this.attrs[n] != null ? this.attrs[n] : null; },
     get className() { return this.attrs.className || ''; },
+    get style() { return this.attrs.style || {}; },
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
     querySelectorAll(sel) {
       const want = sel.replace(/[.#][\w-]+$/, '').toUpperCase();
@@ -525,6 +527,58 @@ sandbox.__mdTree = null;
 })();
 
 const pasteDecision = mod._decideClipboardPaste;
+// 仅剪贴板的真实引用位置可以恢复，普通文字里的 @ 不能自动升级成引用。
+(() => {
+  const parts = mod._referenceParts;
+  const session = '@[项目 \\] @ 讨论](dsh-session:' + Buffer.from(JSON.stringify('session-中文')).toString('base64url') + ')';
+  const file = '@"文档/计划 @ 二稿.md"';
+  const ref = (token,label,appearance) => ({ source:'reference', ref:token, clipboardText:token, label, appearance });
+  const s = ref(session, '项目 ] @ 讨论', 'session');
+  const f = ref(file, '计划 @ 二稿.md', 'file');
+  t('reference: single session, escaped label', parts(session, ['', '']), [s]);
+  t('reference: plain file', parts('@src/test.js', ['', '']), [ref('@src/test.js','test.js','file')]);
+  t('reference: path with spaces', parts(file, ['', '']), [f]);
+  t('reference: Windows path', parts('@C:\\src\\x.md', ['', '']), [ref('@C:\\src\\x.md','x.md','file')]);
+  t('reference: folder from the directory picker', parts('@"文档 目录/', ['', '']), [ref('@"文档 目录/','文档 目录/','folder')]);
+  t('reference: folder from a drop', parts('@"文档 目录/"', ['', '']), [ref('@"文档 目录/"','文档 目录/','folder')]);
+  t('reference: multiple, duplicates and literal @', parts('🎨 @user '+session+' '+file+' '+session+'\r\n尾', ['🎨 @user ', ' ', ' ', '\n尾']),
+    ['🎨 @user ',s,' ',f,' ',s,'\n尾']);
+  t('reference: adjacent references', parts(session+file, ['', '', '']), [s,f]);
+  t('reference: punctuation stays outside filename', parts('甲@doc.md，乙', ['甲','，乙']), ['甲',ref('@doc.md','doc.md','file'),'，乙']);
+  t('reference: plain text has no slot', parts(session, [session]), null);
+  t('reference: wrong prefix', parts('甲 '+file, ['乙 ', '']), null);
+  t('reference: wrong suffix', parts(session+'余', ['', '']), null);
+  t('reference: extra slot', parts(file, ['', ' ', '']), null);
+  t('reference: raw placeholder', parts('甲\uFFFC'+file, ['甲\uFFFC','']), null);
+  t('reference: wrong token', parts('abc', ['', '']), null);
+  t('reference: malformed session', parts('@[项目](dsh-session:abc)', ['', '']), null);
+  t('reference: non-string session id', parts('@[项目](dsh-session:e30)', ['', '']), null);
+  t('reference: one bad file rejects entire batch', parts(session+' @a b', ['', ' ', '']), null);
+  t('reference: incomplete quoted path', parts('@"abc', ['', '']), null);
+  t('reference: newline in path', parts('@"a\nb"', ['', '']), null);
+  const clip = { plain: '甲 '+session+' 乙', html: '<span data-composer-chip="reference" contenteditable="false"></span>' };
+  t('reference: never convert empty HTML shell to Markdown', mod._decideRichPaste(clip, false), {action:'native'});
+  t('reference: missing DOM support bypasses all transforms', pasteDecision({...clip, plain:'甲\n乙'}, false, '> ', 2), {action:'native'});
+  t('reference: plain shortcut passes through', pasteDecision(clip,true,'',0), {action:'native'});
+  t('reference: actual files pass through', pasteDecision({...clip,hasFiles:true},false,'',0), {action:'native'});
+  t('reference: unknown editor falls back', mod._insertReferenceParts({}, [s]), false);
+  const input = {};
+  const editor = input.__lexicalEditor = { _config:{namespace:'dsh-composer'}, isEditable:()=>true, getRootElement:()=>input };
+  t('reference: missing node types fall back', mod._insertReferenceParts(input, [s]), false);
+  editor._nodes = new Map([['reference-chip',{klass:{importJSON:r=>r}}],['text',{klass:String}]]);
+  editor.update = run => run();
+  t('reference: missing selection falls back', mod._insertReferenceParts(input, [s]), false);
+  editor.update = () => {throw Error('unsupported host');};
+  t('reference: rejected update falls back', mod._insertReferenceParts(input, [s]), false);
+})();
+// 编辑器复制出来的 HTML 和纯文本都带真实换行，不能让转换后的 HTML 覆盖原文。
+const styled = (whiteSpace, kids) => el('SPAN', kids, { style: { whiteSpace } });
+for (const plain of ['PASTE-A1 第一行\nPASTE-B2 第二行\nPASTE-C3 第三行', '甲\n\n\n    乙\n\t丙', '甲\r\n乙']) {
+  sandbox.__mdTree = BODY([styled('pre-wrap', [tx(plain)])]);
+  const clip = { plain, html: '<meta charset="utf-8"><span style="white-space: pre-wrap;">' + plain + '</span>' };
+  t('paste: editor copy preserves ' + JSON.stringify(plain), pasteDecision(clip, false, '', 0), { action: 'native' });
+}
+sandbox.__mdTree = null;
 const quoteClip = { plain: '甲\n乙', html: '' };
 const codeClip = { plain: code10, html: '' };
 t('plain gesture skips quote continuation', pasteDecision(quoteClip, true, '> 引用', 4), { action: 'native' });
@@ -630,6 +684,12 @@ t('clipFiles: none', mod._clipboardHasFiles({ files: [], items: [{ kind: 'string
 
 // 转换器：块结构
 t('conv: paragraph', conv(BODY([el('P', [tx('hello world')])])), 'hello world');
+t('conv: ordinary HTML source still folds whitespace', conv(BODY([el('P', [tx('甲\n   乙')])])), '甲 乙');
+t('conv: pre-wrap inherited by rich text', conv(BODY([styled('pre-wrap', [el('B', [tx('甲\r\n乙')])])])), '**甲\n乙**');
+t('conv: pre-line folds spaces but keeps newlines', conv(BODY([styled('pre-line', [tx('甲  乙\n丙')])])), '甲 乙\n丙');
+t('conv: normal resets inherited white-space', conv(BODY([styled('pre-wrap', [tx('甲\n'), styled('normal', [tx('乙\n丙')])])])), '甲\n乙 丙');
+t('conv: block container keeps direct text newlines', conv(BODY([el('DIV', [tx('甲\n乙'), el('P', [tx('丙')])], { style: { whiteSpace: 'pre' } })])), '甲\n乙\n\n丙');
+t('conv: table cells still stay on one line', conv(BODY([el('TABLE', [el('TR', [el('TD', [styled('pre-wrap', [tx('甲\n乙')])])])])])), '| 甲 乙 |\n| --- |');
 t('conv: heading', conv(BODY([el('H2', [tx('Title')])])), '## Title');
 t('conv: bold+italic+code', conv(BODY([el('P', [el('B', [tx('粗')]), tx(' 与 '), el('EM', [tx('斜')]), tx(' 与 '), el('CODE', [tx('x=1')])])])), '**粗** 与 *斜* 与 `x=1`');
 t('conv: link', conv(BODY([el('P', [el('A', [tx('点这')], { href: 'https://a.b' })])])), '[点这](https://a.b)');

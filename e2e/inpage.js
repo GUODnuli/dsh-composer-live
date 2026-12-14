@@ -1224,13 +1224,17 @@
 		inv("INV-9", !hasContent || (host && mo.segCount > 0) || (!host && mo.segCount === 0),
 			"内容=" + hasContent + " host=" + host + " 段=" + mo.segCount);
 
-		// INV-10 chip 行降级：有 chip 时编辑器段落 KEEP 在位（overlay 侧由 INV-4 对齐保证）
+		// INV-10 仅含引用行时没有可叠画的文字，插件会移除透明样式并交给原生输入框。
 		var keepOk = true, keepD = "无 chip";
 		if (anyChip) {
 			var ps = input.querySelectorAll(":scope > p");
-			keepOk = ps.length > 0;
-			for (i = 0; i < ps.length; i++) if (!ps[i].classList.contains(KEEP_CLS)) { keepOk = false; }
-			keepD = keepOk ? "KEEP 在位" : "含 chip 但段落缺 " + KEEP_CLS;
+			var nativeOnly = !host && expTotal === 0 && mo.segCount === 0;
+			var chips = Array.from(input.querySelectorAll("[data-composer-chip]"));
+			keepOk = ps.length > 0 && chips.length === src.split(CHIP).length - 1 && chips.every(function (el) {
+				return el.getAttribute("contenteditable") === "false" && isVisible(el) && el.textContent.trim() !== "";
+			});
+			if (!nativeOnly) for (i = 0; i < ps.length; i++) if (!ps[i].classList.contains(KEEP_CLS)) { keepOk = false; }
+			keepD = (nativeOnly ? "原生显示" : "段落保留原文") + "，引用 " + chips.length + " 个，检查" + (keepOk ? "通过" : "失败");
 		}
 		inv("INV-10", keepOk, keepD);
 

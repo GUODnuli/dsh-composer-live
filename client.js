@@ -1142,15 +1142,117 @@ window.__ModuleLoader__.load({
 		/** 决策树（竞品 paste-decision 同款语义，ChatGPT 2026-08 官方行为对齐）：
 		 * 剪贴板带文件（图片）→ 原生（官方附件管线）；Ctrl/Cmd+Shift+V 后 1 秒内的
 		 * 粘贴 → 原生（用户明确要无格式粘贴——paste 事件不带修饰键状态，靠 keydown
-		 * 时间窗判定）；无 text/html → 原生；转换结果与纯文本无增益（trim 后相等或
-		 * 为空）→ 原生（普通段落/标题的粘贴不值得改写）；其余 → 转换为 Markdown。 */
+		 * 时间窗判定）；无 text/html 或转换没有增益 → 原生；其余 → 转换为 Markdown。 */
 		const PLAIN_PASTE_WINDOW_MS = 1000;
 
+		// DSH 复制的引用在 HTML 中只有外壳。引用值永远取自可见的纯文本，
+		// HTML 只用于核对位置，不能从 HTML 属性导入路径、会话 ID 或节点对象。
+		const SESSION_TOKEN = /@\[((?:\\.|[^\\\]])*)\]\(dsh-session:([A-Za-z0-9_-]+)\)/y;
+
+		function referenceFields(token, session) {
+			if (!token.startsWith("@") || /[\x00-\x1f\x7f-\x9f\uFFFC]/.test(token)) return null;
+			const fields = { source: "reference", ref: token, clipboardText: token };
+			if (session) {
+				try {
+					const encoded = session[2].replace(/-/g, "+").replace(/_/g, "/");
+					const bytes = atob(encoded);
+					if (btoa(bytes).replace(/=+$/, "") !== encoded) return null;
+					const json = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes, c => c.charCodeAt(0)));
+					const id = JSON.parse(json);
+					if (typeof id !== "string" || !id || JSON.stringify(id) !== json) return null;
+				} catch { return null; }
+				return { ...fields, label: session[1].replace(/\\(.)/g, "$1"), appearance: "session" };
+			}
+			if (/dsh-session:/i.test(token)) return null;
+			// 文件路径有空白时 DSH 使用双引号。目录补全允许末尾的引号保持打开。
+			const quoted = token.startsWith('@"');
+			const path = quoted ? token.slice(2).replace(/"$/, "") : token.slice(1);
+			if (!path || path.includes('"') || (!quoted && /\s/.test(path))
+				|| (quoted && !token.endsWith('"') && !path.endsWith("/"))) return null;
+			const folder = path.endsWith("/");
+			const name = path.replace(/\/$/, "").split(/[\\/]/).pop();
+			if (!name) return null;
+			return { ...fields, label: name + (folder ? "/" : ""), appearance: folder ? "folder" : "file" };
+		}
+
+		// HTML 中每个引用占一格。前后正文必须与纯文本逐字相符，避免把正文里
+		// 手写的 @、邮箱或同名文件认成引用。任意一处无法对齐就整段交给 DSH。
+		function referenceParts(plain, gaps) {
+			const text = plain.replace(/\r\n?/g, "\n");
+			if (gaps.length < 2 || !text.startsWith(gaps[0]) || text.includes(CHIP_CHAR)) return null;
+			const parts = [];
+			let at = gaps[0].length;
+			if (at) parts.push(gaps[0]);
+			for (let i = 1; i < gaps.length; i++) {
+				const gap = gaps[i];
+				// 标题和带引号的文件名本身也可能包含「 @」，不能提前截断。
+				SESSION_TOKEN.lastIndex = at;
+				const session = SESSION_TOKEN.exec(text);
+				let end = i === gaps.length - 1 ? text.length - gap.length : text.indexOf(gap + "@", at + 1);
+				if (session) end = at + session[0].length;
+				else if (text.startsWith('@"', at)) {
+					const close = text.indexOf('"', at + 2);
+					if (close !== -1 && text.startsWith(gap + "@", close + 1) && i < gaps.length - 1) end = close + 1;
+				}
+				if (end <= at || !text.startsWith(gap, end)) return null;
+				const ref = referenceFields(text.slice(at, end), session);
+				if (!ref) return null;
+				parts.push(ref);
+				if (gap) parts.push(gap);
+				at = end + gap.length;
+			}
+			return at === text.length ? parts : null;
+		}
+
+		function readReferencePaste(clip) {
+			if (!clip.plain) return null;
+			try {
+				const template = document.createElement("template");
+				template.innerHTML = clip.html;
+				// 刷新恢复后每行是单独的段落。空段中的唯一 br 是占位，段落边界已经算过换行。
+				for (const br of template.content.querySelectorAll("p > br:only-child")) {
+					if (br.parentNode.childNodes.length === 1) br.remove();
+				}
+				const anchors = buildAnchors(template.content);
+				if (anchors.some(a => a.kind === "text" ? a.node.nodeValue.includes(CHIP_CHAR)
+					: a.kind === "chip" && !a.el.matches('span[data-composer-chip="reference"][contenteditable="false"]'))) return null;
+				return referenceParts(clip.plain, anchorsText(anchors).split(CHIP_CHAR));
+			} catch { return null; }
+		}
+
+		// 插件没有独立的 Lexical 运行时。仅使用当前 DSH 编辑器已注册的两种节点，
+		// 一次替换当前选区，让宿主负责引用表、持久化和撤销。版本不兼容时放行原生粘贴。
+		function insertReferenceParts(input, parts) {
+			let inserted = false;
+			try {
+				const editor = input.__lexicalEditor;
+				if (editor?._config?.namespace !== "dsh-composer" || editor._updating
+					|| editor.getRootElement?.() !== input || !editor.isEditable?.() || editor.isComposing?.()) return false;
+				const Reference = editor._nodes?.get("reference-chip")?.klass;
+				const Text = editor._nodes?.get("text")?.klass;
+				if (typeof Reference?.importJSON !== "function" || typeof Text !== "function") return false;
+				editor.update(() => {
+					const selection = editor._pendingEditorState?._selection;
+					if (!selection?.anchor || !selection.focus || typeof selection.insertNodes !== "function") return;
+					const nodes = parts.map(part => typeof part === "string" ? new Text(part)
+						: Reference.importJSON({ type: "reference-chip", version: 1, ...part, invalid: false }));
+					selection.insertNodes(nodes);
+					inserted = true;
+				}, { discrete: true, tag: "paste" });
+			} catch { return false; }
+			return inserted;
+		}
+
+		const HAS_CHIP = /\bdata-composer-chip\s*=/i;
+
 		function decideRichPaste(clip, plainGesture) {
-			if (!clip || clip.hasFiles || plainGesture || !clip.html || clip.html.trim() === "") return { action: "native" };
+			if (!clip || clip.hasFiles || plainGesture || !clip.html || clip.html.trim() === "" || HAS_CHIP.test(clip.html)) return { action: "native" };
 			let md = "";
 			try { md = convertHtmlToMarkdown(clip.html); } catch (err) { return { action: "native" }; }
-			if (md === "" || md === String(clip.plain || "").trim()) return { action: "native" };
+			const plain = String(clip.plain || "").replace(/\r\n?/g, "\n").trim();
+			if (md === "" || md === plain) return { action: "native" };
+			// 块级整理还会压缩空行和缩进。如果只是减少了原文的空白，保留剪贴板原文。
+			if (md.length < plain.length && normWs(md) === normWs(plain)) return { action: "native" };
 			return { action: "convert", markdown: md };
 		}
 
@@ -1177,6 +1279,10 @@ window.__ModuleLoader__.load({
 
 		function decideClipboardPaste(clip, plainGesture, draft, start) {
 			if (plainGesture || clip.hasFiles) return { action: "native" };
+			if (HAS_CHIP.test(clip.html)) {
+				const parts = readReferencePaste(clip);
+				return parts ? { action: "references", parts } : { action: "native" };
+			}
 			const rich = decideRichPaste(clip, false);
 			if (rich.action === "convert") return rich;
 			const quote = decideQuotePaste(draft, start, clip.plain);
@@ -1196,9 +1302,18 @@ window.__ModuleLoader__.load({
 			return false;
 		}
 
-		/** 行内空白规范化：连续空白折叠成单空格（不 trim——边界空格有语义
-		 *（`**b** 与 x` 的空格来自文本节点边界），trim 由块级/包裹点各自做）。 */
-		function normWs(s) { return String(s || "").replace(/[ \t\r\n]+/g, " "); }
+		/** 编辑器复制的 HTML 用 pre-wrap 保留真实换行。离线 DOM 只读最近的内联声明。 */
+		function normWs(s, node) {
+			const text = String(s || "");
+			for (let el = node; el; el = el.parentNode) {
+				const ws = el.style?.whiteSpace;
+				if (!ws || ws === "inherit" || ws === "unset") continue;
+				if (ws === "pre" || ws === "pre-wrap" || ws === "break-spaces") return text.replace(/\r\n?/g, "\n");
+				if (ws === "pre-line") return text.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ");
+				break;
+			}
+			return text.replace(/[ \t\r\n]+/g, " ");
+		}
 
 		/** 行内标签 → Markdown 包裹符（内容递归包裹）。 */
 		function mdInlineWrap(tag) {
@@ -1213,7 +1328,7 @@ window.__ModuleLoader__.load({
 		function mdInline(node) {
 			let out = "";
 			for (const c of node.childNodes) {
-				if (c.nodeType === 3) { out += normWs(c.nodeValue); continue; }
+				if (c.nodeType === 3) { out += normWs(c.nodeValue, node); continue; }
 				if (c.nodeType !== 1) continue;
 				const tag = c.tagName;
 				if (tag === "BR") { out += "\n"; continue; }
@@ -1294,7 +1409,7 @@ window.__ModuleLoader__.load({
 		function mdNode(node, indent) {
 			const out = [];
 			for (const c of node.childNodes) {
-				if (c.nodeType === 3) { const t = normWs(c.nodeValue).trim(); if (t) out.push(t); continue; }
+				if (c.nodeType === 3) { const t = normWs(c.nodeValue, node).trim(); if (t) out.push(t); continue; }
 				if (c.nodeType !== 1) continue;
 				const tag = c.tagName;
 				if (tag === "SCRIPT" || tag === "STYLE" || tag === "IMG" || tag === "BR" || tag === "HEAD") continue;
@@ -3725,13 +3840,21 @@ window.__ModuleLoader__.load({
 					if (menuOpen(card)) return;
 					if (clipboardHasFiles(e.clipboardData)) return;
 					const snapshot = draftSelection(input2);
-					if (!snapshot || snapshot.text.slice(snapshot.start, snapshot.end).includes(CHIP_CHAR)) return;
+					if (!snapshot) return;
 					// 事件返回后浏览器会收回剪贴板数据，必须在这里读出。
 					const paste = decideClipboardPaste({
 						html: e.clipboardData.getData("text/html"),
 						plain: e.clipboardData.getData("text/plain"),
 					}, plain, snapshot.text, snapshot.start);
 					if (paste.action === "native") return;
+					if (paste.action === "references") {
+						if (insertReferenceParts(input2, paste.parts)) {
+							e.preventDefault();
+							e.stopPropagation();
+						}
+						return;
+					}
+					if (snapshot.text.slice(snapshot.start, snapshot.end).includes(CHIP_CHAR)) return;
 					e.preventDefault();
 					e.stopPropagation();
 					let message = "已将富文本粘贴转换为 Markdown（Ctrl+Z 撤销）";
@@ -4154,6 +4277,8 @@ window.__ModuleLoader__.load({
 		// v0.5.0 富文本粘贴转 Markdown（纯函数导出供单测；convert 依赖 DOMParser，
 		// 单测环境经 vm 注入 mock 后可用，mdNode 亦可直接以手写节点树喂入）
 		exports._decideRichPaste = decideRichPaste;
+		exports._referenceParts = referenceParts;
+		exports._insertReferenceParts = insertReferenceParts;
 		exports._decideClipboardPaste = decideClipboardPaste;
 		exports._queueInputEdit = queueInputEdit;
 		exports._invalidateInputEdit = invalidateInputEdit;

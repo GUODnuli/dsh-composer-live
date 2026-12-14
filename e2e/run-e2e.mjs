@@ -344,7 +344,17 @@ if (submissions.blocked.length) die("启动预检意外尝试提交或更新队�
 log(`测试工作区「${TEST_WORKSPACE}」的空白会话就绪，已锁定该会话`);
 if (clientOverride) log(`独立测试页面已加载工作区客户端（SHA-256 ${clientOverride.marker}）`);
 
-async function clearTestDraft() {
+async function clearTestDraft(useKeys = false) {
+	// 引用节点有单独的退格处理。直接设置 DOM 选区再模拟删除，可能只删掉一个引用。
+	// 遇到引用或首次清理后仍有残留（如自动补行的表格），使用编辑器的全选和退格。
+	const guard = `window.__e2e?.currentSessionId() === ${JSON.stringify(testSession)} && window.__e2e.draftStatus()`;
+	if (await cdp.eval(`!!(${guard} && (${useKeys} || document.querySelector("[data-composer-input] [data-composer-chip]")))`)) {
+		await cdpOp({ type: "cdpKey", key: "a", ctrl: true });
+		if (!await cdp.eval(`!!(${guard} && document.activeElement?.matches("[data-composer-input]"))`))
+			throw new Error("会话或焦点发生变化，未清理测试草稿");
+		await cdpOp({ type: "cdpKey", key: "Backspace" });
+		return;
+	}
 	const result = await cdp.eval(`(() => {
 		const e2e = window.__e2e;
 		return e2e?.currentSessionId() === ${JSON.stringify(testSession)} && e2e.draftStatus()
@@ -552,8 +562,9 @@ async function runOnce(sc) {
 		// 实测 534 字残留）——投影非空再清一次，仍非空则标错（场景起点必须干净）
 		const leftLen = await cdp.eval("(function(){try{return window.__e2e.snapshot().srcLen}catch(e){return -1}})()");
 		if (leftLen > 0) {
-			await clearTestDraft();
+			await clearTestDraft(true);
 			await sleep(250);
+			if (await cdp.eval("window.__e2e.snapshot().srcLen") !== 0) throw new Error("上一个场景的草稿未清空");
 		}
 		if (!(await waitStable())) row.unstable = true;
 
@@ -683,6 +694,7 @@ function logLine(row) {
 submissions.setStage("收尾");
 let cleanup;
 try {
+	if (!browserDead) await clearTestDraft();
 	cleanup = browserDead ? { ok: false, reason: "浏览器连接已断开" }
 		: await cdp.eval(`window.__e2e.clearPersistedTestDraft(${JSON.stringify(testSession)})`, true);
 } catch (error) {

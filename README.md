@@ -96,7 +96,9 @@ The composer reads colors from the DSH message renderer. Prose, links, inline co
 
 ### Paste handling
 
-- **Rich-text paste to Markdown (v0.5.0)**: the built-in converter can keep bold, italic, lists, tables, and code blocks from web pages, Word, or other chats. DSH handles clipboards containing files. Ctrl/Cmd+Shift+V skips all plugin paste transformations, including quote continuation and automatic fencing. One undo step reverses a transformation.
+- **Copy and paste @ references (0.6.8)**. Copy or cut a reference or a whole passage in DSH, then paste with Ctrl+V or Cmd+V. Sessions, files and folders can appear together, including repeated references. One undo restores the previous draft.
+- Native references need both the plain text and the reference positions from DSH. If another app strips the positions, DSH keeps the text. Composer Live leaves typed @ signs and email addresses alone. Relative paths resolve in the destination workspace. Pasting a file reference does not copy file contents.
+- **Rich-text paste to Markdown (v0.5.0)**. The converter keeps bold, italic, lists, tables, and code blocks from web pages, Word, or other chats. DSH handles clipboards containing files. Ctrl/Cmd+Shift+V skips all plugin paste transformations, including quote continuation and automatic fencing. One undo step reverses a transformation.
 - Large pastes (over 8 lines or 4096 characters) with enough signs of code are **automatically wrapped in a code fence**. Nine lines of prose with a single `git status` stay as pasted. Text also stays as pasted inside a code block or if it already includes a fence.
 - **Quote continuation**: pasting 2+ lines with the caret on a quote line prefixes every following line with `> `.
 - **Marker escaping (v0.5.0)**: `\*` and `` \` `` render literally (CommonMark semantics) — the backslash dims, the star/backtick shows as-is, no formatting triggers.
@@ -111,7 +113,7 @@ The composer reads colors from the DSH message renderer. Prose, links, inline co
 - **Esc** does the right thing in context: open candidate menus → official handler; expanded composer → collapse; generation in progress → stop generating.
 - One-key **70vh expand** for long-form writing.
 - Light and dark theme support. DSH handles text composition, and the format toolbar pauses format actions while the IME is composing.
-- **@ session and file references** keep the surrounding Markdown layout. DSH handles the menu, reference data, clipboard and deletion. Unrecognized references use the original editing layout. `/` commands and skill-name references retain the official reference color.
+- **@ session and file references** keep the surrounding Markdown layout. DSH handles the menu, reference data and deletion. Unrecognized references use the original editing layout. `/` commands and skill-name references retain the official reference color.
 - Also fixes two official positioning glitches when image attachments are present: the trigger menu floating far above the composer, and toolbars overlapping thumbnails.
 
 ### Not duplicated from DSH 0.1.5
